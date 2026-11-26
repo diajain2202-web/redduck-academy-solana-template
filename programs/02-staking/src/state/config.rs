@@ -3,5 +3,6 @@ use anchor_lang::prelude::*;
 #[account]
 #[derive(InitSpace)]
 pub struct Config {
-    // TODO: add the fields this account needs.
+    pub rddk_mint: Pubkey,
+    pub vrddk_mint: Pubkey,
 }

@@ -1,15 +1,59 @@
-import { Keypair, PublicKey } from "@solana/web3.js";
+import {
+  ExtensionType,
+  TOKEN_2022_PROGRAM_ID,
+  createInitializeMint2Instruction,
+  createInitializeNonTransferableMintInstruction,
+  getMintLen,
+} from "@solana/spl-token";
+import {
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+} from "@solana/web3.js";
 import { ProgramTestContext } from "solana-bankrun";
 
+import { processTransaction } from "../helpers/bankrun";
+
 /**
- * TODO(you): create the vRDDK mint and return its address. It must be
- * non-transferable, with mint authority = `mintAuthority`.
+ * Create the vRDDK Token-2022 mint with its required non-transferable
+ * extension and program-controlled mint authority.
  */
 export const createVrddkMint = async (
-  _context: ProgramTestContext,
-  _payer: Keypair,
-  _mintAuthority: PublicKey,
-  _decimals: number,
+  context: ProgramTestContext,
+  payer: Keypair,
+  mintAuthority: PublicKey,
+  decimals: number,
 ): Promise<PublicKey> => {
-  throw new Error("TODO: create the vRDDK Token-2022 non-transferable mint");
+  const mint = Keypair.generate();
+  const rent = await context.banksClient.getRent();
+  const space = getMintLen([ExtensionType.NonTransferable]);
+  const lamports = Number(rent.minimumBalance(BigInt(space)));
+
+  await processTransaction(
+    context,
+    new Transaction().add(
+      SystemProgram.createAccount({
+        fromPubkey: payer.publicKey,
+        newAccountPubkey: mint.publicKey,
+        space,
+        lamports,
+        programId: TOKEN_2022_PROGRAM_ID,
+      }),
+      createInitializeNonTransferableMintInstruction(
+        mint.publicKey,
+        TOKEN_2022_PROGRAM_ID,
+      ),
+      createInitializeMint2Instruction(
+        mint.publicKey,
+        decimals,
+        mintAuthority,
+        null,
+        TOKEN_2022_PROGRAM_ID,
+      ),
+    ),
+    [payer, mint],
+  );
+
+  return mint.publicKey;
 };

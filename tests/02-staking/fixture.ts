@@ -48,7 +48,6 @@ export const setupStaking = async (): Promise<StakingFixture> => {
   );
 
   // vRDDK is created on the client with authority = the config PDA.
-  // TODO: (You implement `createVrddkMint`.)
   const vrddkMint = await createVrddkMint(
     context,
     payer,
