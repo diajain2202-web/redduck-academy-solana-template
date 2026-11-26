@@ -151,6 +151,11 @@ describe("04-merkle-airdrop", () => {
       { revertedWith: { message: numToHex(6002) } },
       sendIxs(env.context, [claimant], ed25519Ix, claimIx),
     );
+
+    assert.isNull(
+      await env.context.banksClient.getAccount(claimPda(claimant.publicKey)),
+      "rejected replay must not create the claim marker",
+    );
   });
 
   it("rejects signatures from an untrusted signer", async () => {
@@ -177,6 +182,20 @@ describe("04-merkle-airdrop", () => {
     await expectReverted(
       { revertedWith: { message: numToHex(6002) } },
       sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
+  });
+
+  it("allows the intended claimant to claim after a replay attempt is rejected", async () => {
+    const claimant = env.claimants[3];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 3);
+    await sendIxs(env.context, [claimant], ed25519Ix, claimIx);
+
+    const account = await env.context.banksClient.getAccount(
+      claimantAta(claimant.publicKey),
+    );
+    assert.equal(
+      AccountLayout.decode(account!.data).amount.toString(),
+      env.entries[3].amount.toString(),
     );
   });
 
