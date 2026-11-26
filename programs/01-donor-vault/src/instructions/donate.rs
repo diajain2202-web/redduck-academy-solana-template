@@ -91,6 +91,7 @@ pub fn donate(ctx: Context<Donate>, amount: u64, message: String) -> Result<()> 
         message,
         timestamp: clock.unix_timestamp,
     });
+    ctx.accounts.donor_record.donor = ctx.accounts.donor.key();
     ctx.accounts.donor_record.total = new_total;
     ctx.accounts.donor_record.donation_count = new_donation_count;
     if let Some(unique_donor_count) = new_unique_donor_count {

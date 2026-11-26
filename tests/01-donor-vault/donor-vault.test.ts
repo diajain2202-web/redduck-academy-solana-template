@@ -92,6 +92,7 @@ describe("01-donor-vault", () => {
     const rec = await program.account.donorRecord.fetch(
       donorRecord(payer.publicKey),
     );
+    assert.equal(rec.donor.toBase58(), payer.publicKey.toBase58());
     assert.equal(rec.total.toNumber(), 1);
     assert.equal(rec.donationCount.toNumber(), 1);
 
