@@ -5,7 +5,9 @@ use ephemeral_vrf_sdk::consts::DEFAULT_QUEUE;
 use ephemeral_vrf_sdk::instructions::{create_request_randomness_ix, RequestRandomnessParams};
 use ephemeral_vrf_sdk::types::SerializableAccountMeta;
 
-use crate::state::Randomness;
+use crate::constants::RAFFLE_SEED;
+use crate::error::RaffleError;
+use crate::state::{Raffle, Randomness};
 
 // Requests a random value from MagicBlock VRF. The VRF program answers later by
 // calling `consume_randomness` back, signed by its identity. The `#[vrf]` macro
@@ -21,13 +23,29 @@ pub struct RequestRandomness<'info> {
     #[account(mut, seeds = [b"randomness"], bump)]
     pub randomness: Account<'info, Randomness>,
 
+    #[account(mut, seeds = [RAFFLE_SEED], bump)]
+    pub raffle: Account<'info, Raffle>,
+
     /// CHECK: the VRF oracle queue, pinned by address.
     #[account(mut, address = DEFAULT_QUEUE)]
     pub oracle_queue: AccountInfo<'info>,
 }
 
 pub fn request_randomness(ctx: Context<RequestRandomness>) -> Result<()> {
-    // TODO: gate the draw on your own rules (deadline passed, entries exist, once).
+    let now = Clock::get()?.unix_timestamp;
+    require!(
+        now >= ctx.accounts.raffle.draw_time,
+        RaffleError::DrawNotReady
+    );
+    require!(ctx.accounts.raffle.entry_count > 0, RaffleError::NoEntries);
+    require!(
+        !ctx.accounts.raffle.draw_requested,
+        RaffleError::RandomnessAlreadyRequested
+    );
+    require!(
+        !ctx.accounts.randomness.fulfilled,
+        RaffleError::RandomnessAlreadyFulfilled
+    );
 
     // Name `consume_randomness` as the callback and forward the `Randomness`
     // account (writable) so the oracle's reply can be written into it.
@@ -46,5 +64,6 @@ pub fn request_randomness(ctx: Context<RequestRandomness>) -> Result<()> {
     });
     ctx.accounts
         .invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
+    ctx.accounts.raffle.draw_requested = true;
     Ok(())
 }

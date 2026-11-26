@@ -21,6 +21,10 @@ pub fn consume_randomness(ctx: Context<ConsumeRandomness>, randomness: [u8; 32])
         ctx.accounts.randomness.oracle,
         RaffleError::UntrustedOracle
     );
+    require!(
+        !ctx.accounts.randomness.fulfilled,
+        RaffleError::RandomnessAlreadyFulfilled
+    );
     let r = &mut ctx.accounts.randomness;
     r.value = randomness;
     r.fulfilled = true;
