@@ -88,15 +88,9 @@ describe("04-merkle-airdrop", () => {
       })
       .instruction();
 
-    let reinitializationRejected = false;
-    try {
-      await sendIxs(env.context, [env.payer], initializeIx);
-    } catch {
-      reinitializationRejected = true;
-    }
-    assert.isTrue(
-      reinitializationRejected,
-      "existing config must prevent reinitialization",
+    await expectReverted(
+      { revertedWith: { message: numToHex(0) } },
+      sendIxs(env.context, [env.payer], initializeIx),
     );
   });
 
@@ -144,20 +138,6 @@ describe("04-merkle-airdrop", () => {
     );
   });
 
-  it("rejects a signature authorizing a different claimant", async () => {
-    const claimant = env.claimants[3];
-    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 0);
-    await expectReverted(
-      { revertedWith: { message: numToHex(6002) } },
-      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
-    );
-
-    assert.isNull(
-      await env.context.banksClient.getAccount(claimPda(claimant.publicKey)),
-      "rejected replay must not create the claim marker",
-    );
-  });
-
   it("rejects signatures from an untrusted signer", async () => {
     const claimant = env.claimants[3];
     const [ed25519Ix, claimIx] = await signatureClaimIx(
@@ -185,10 +165,21 @@ describe("04-merkle-airdrop", () => {
     );
   });
 
-  it("allows the intended claimant to claim after a replay attempt is rejected", async () => {
+  it("rejects claimant 0's signature for claimant 3, then allows claimant 3's own signature", async () => {
     const claimant = env.claimants[3];
-    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 3);
-    await sendIxs(env.context, [claimant], ed25519Ix, claimIx);
+    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 0);
+    await expectReverted(
+      { revertedWith: { message: numToHex(6002) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
+
+    assert.isNull(
+      await env.context.banksClient.getAccount(claimPda(claimant.publicKey)),
+      "rejected replay must not create the claim marker",
+    );
+
+    const [ownEd25519Ix, ownClaimIx] = await signatureClaimIx(3, 3);
+    await sendIxs(env.context, [claimant], ownEd25519Ix, ownClaimIx);
 
     const account = await env.context.banksClient.getAccount(
       claimantAta(claimant.publicKey),
@@ -202,15 +193,9 @@ describe("04-merkle-airdrop", () => {
   it("prevents a second claim through the other path", async () => {
     const claimant = env.claimants[0];
     const [ed25519Ix, claimIx] = await signatureClaimIx(0);
-    let duplicateRejected = false;
-    try {
-      await sendIxs(env.context, [claimant], ed25519Ix, claimIx);
-    } catch {
-      duplicateRejected = true;
-    }
-    assert.isTrue(
-      duplicateRejected,
-      "existing claim marker must prevent a second payout",
+    await expectReverted(
+      { revertedWith: { message: numToHex(0) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
     );
   });
 });
