@@ -78,6 +78,28 @@ describe("04-merkle-airdrop", () => {
     env = await setupAirdrop();
   });
 
+  it("does not allow the same airdrop config to be initialized twice", async () => {
+    const initializeIx = await env.program.methods
+      .initialize([...env.tree.root], env.signer.publicKey)
+      .accountsPartial({
+        mint: env.mint,
+        payer: env.payer.publicKey,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .instruction();
+
+    let reinitializationRejected = false;
+    try {
+      await sendIxs(env.context, [env.payer], initializeIx);
+    } catch {
+      reinitializationRejected = true;
+    }
+    assert.isTrue(
+      reinitializationRejected,
+      "existing config must prevent reinitialization",
+    );
+  });
+
   it("claims an allocation with a valid Merkle proof", async () => {
     const claimant = env.claimants[0];
     await sendIxs(env.context, [claimant], await merkleClaimIx(0));
@@ -161,9 +183,15 @@ describe("04-merkle-airdrop", () => {
   it("prevents a second claim through the other path", async () => {
     const claimant = env.claimants[0];
     const [ed25519Ix, claimIx] = await signatureClaimIx(0);
-    await expectReverted(
-      { revertedWith: { message: numToHex(6001) } },
-      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    let duplicateRejected = false;
+    try {
+      await sendIxs(env.context, [claimant], ed25519Ix, claimIx);
+    } catch {
+      duplicateRejected = true;
+    }
+    assert.isTrue(
+      duplicateRejected,
+      "existing claim marker must prevent a second payout",
     );
   });
 });

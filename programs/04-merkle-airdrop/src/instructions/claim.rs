@@ -14,7 +14,7 @@ pub struct ClaimMerkle<'info> {
     #[account(seeds = [CONFIG_SEED], bump)]
     pub config: Account<'info, Config>,
     #[account(
-        init_if_needed,
+        init,
         payer = claimant,
         space = 8 + Claim::INIT_SPACE,
         seeds = [CLAIM_SEED, claimant.key().as_ref()],
@@ -48,10 +48,6 @@ pub struct ClaimMerkle<'info> {
 
 pub fn claim(ctx: Context<ClaimMerkle>, amount: u64, proof: Vec<[u8; 32]>) -> Result<()> {
     require!(amount > 0, MerkleAirdropError::InvalidAmount);
-    require!(
-        ctx.accounts.claim.claimant == Pubkey::default(),
-        MerkleAirdropError::AlreadyClaimed
-    );
 
     let mut node = anchor_lang::solana_program::hash::hashv(&[
         b"merkle-airdrop-leaf-v1",

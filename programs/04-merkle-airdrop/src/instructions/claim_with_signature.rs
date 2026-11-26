@@ -16,7 +16,7 @@ pub struct ClaimWithSignature<'info> {
     #[account(seeds = [CONFIG_SEED], bump)]
     pub config: Account<'info, Config>,
     #[account(
-        init_if_needed,
+        init,
         payer = claimant,
         space = 8 + Claim::INIT_SPACE,
         seeds = [CLAIM_SEED, claimant.key().as_ref()],
@@ -53,10 +53,6 @@ pub struct ClaimWithSignature<'info> {
 
 pub fn claim_with_signature(ctx: Context<ClaimWithSignature>, amount: u64) -> Result<()> {
     require!(amount > 0, MerkleAirdropError::InvalidAmount);
-    require!(
-        ctx.accounts.claim.claimant == Pubkey::default(),
-        MerkleAirdropError::AlreadyClaimed
-    );
     verify_signature_instruction(
         &ctx.accounts.instructions,
         ctx.accounts.config.signer,
