@@ -12,6 +12,7 @@ import {
   PublicKey,
   SYSVAR_SLOT_HASHES_PUBKEY,
   SystemProgram,
+  Transaction,
 } from "@solana/web3.js";
 import { assert } from "chai";
 
@@ -112,6 +113,28 @@ describe("05-raffle", () => {
     await sendIxs(env.context, [owner], ix);
   };
 
+  const submitRandomnessRequest = async () => {
+    const ix = await env.program.methods
+      .requestRandomness()
+      .accountsPartial({
+        payer: env.payer.publicKey,
+        randomness: randomnessPda(),
+        raffle: rafflePda(),
+        oracleQueue,
+        programIdentity: findPDA(["identity"], env.program)[0],
+        vrfProgram,
+        slotHashes: SYSVAR_SLOT_HASHES_PUBKEY,
+        systemProgram: SystemProgram.programId,
+      })
+      .instruction();
+    env.context.warpToSlot((await env.context.banksClient.getSlot()) + 1n);
+    const transaction = new Transaction().add(ix);
+    transaction.recentBlockhash = env.context.lastBlockhash;
+    transaction.feePayer = env.payer.publicKey;
+    transaction.sign(env.payer);
+    return env.context.banksClient.tryProcessTransaction(transaction);
+  };
+
   beforeEach(async () => {
     env = await setupRaffle();
     env.context.setAccount(vrfProgram, {
@@ -134,6 +157,22 @@ describe("05-raffle", () => {
     }
 
     await timeTravel(env.context, drawTime);
+    // Bankrun does not load MagicBlock's VRF program, so the CPI fails there;
+    // still submit the real request instruction before mocking its callback.
+    const requestResult = await submitRandomnessRequest();
+    assert.isNotNull(requestResult.result);
+    assert.include(
+      requestResult.meta?.logMessages.join("\n") ?? "",
+      vrfProgram.toBase58(),
+      "request must reach the configured VRF program",
+    );
+    const afterFailedRequest =
+      await env.program.account.raffle.fetch(rafflePda());
+    assert.isFalse(
+      afterFailedRequest.drawRequested,
+      "failed VRF CPI must roll back the pre-CPI request marker",
+    );
+
     const value = Buffer.alloc(32);
     value.writeBigUInt64LE(3n * BigInt(oneToken().toString()));
     await fulfillRandomness(env, [...value]);

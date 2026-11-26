@@ -46,6 +46,9 @@ pub fn request_randomness(ctx: Context<RequestRandomness>) -> Result<()> {
         !ctx.accounts.randomness.fulfilled,
         RaffleError::RandomnessAlreadyFulfilled
     );
+    // Persist the guard before the external CPI; a failed CPI rolls the whole
+    // transaction back, including this state change.
+    ctx.accounts.raffle.draw_requested = true;
 
     // Name `consume_randomness` as the callback and forward the `Randomness`
     // account (writable) so the oracle's reply can be written into it.
@@ -64,6 +67,5 @@ pub fn request_randomness(ctx: Context<RequestRandomness>) -> Result<()> {
     });
     ctx.accounts
         .invoke_signed_vrf(&ctx.accounts.payer.to_account_info(), &ix)?;
-    ctx.accounts.raffle.draw_requested = true;
     Ok(())
 }
