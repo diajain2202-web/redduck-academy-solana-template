@@ -1,20 +1,77 @@
-import { PublicKey } from "@solana/web3.js";
 import {
-  TOKEN_PROGRAM_ID,
+  Keypair,
+  PublicKey,
+  SYSVAR_INSTRUCTIONS_PUBKEY,
+} from "@solana/web3.js";
+import {
   AccountLayout,
+  TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import { assert } from "chai";
 
-import { sendIxs } from "../helpers";
+import { expectReverted, findPDA, numToHex, sendIxs } from "../helpers";
 import { setupAirdrop, MerkleFixture } from "./fixture";
+import { buildClaimSignatureIx } from "./signatures";
 
 describe("04-merkle-airdrop", () => {
   let env: MerkleFixture;
 
-  // TODO(you): derive the per-claimant claim PDA (the "already claimed" marker).
-  const claimPda = (_claimant: PublicKey): PublicKey => {
-    throw new Error("TODO: derive the claim PDA");
+  const claimPda = (claimant: PublicKey) =>
+    findPDA(["claim", claimant], env.program)[0];
+
+  const claimantAta = (claimant: PublicKey) =>
+    getAssociatedTokenAddressSync(env.mint, claimant);
+
+  const merkleClaimIx = async (
+    claimantIndex: number,
+    proofIndex = claimantIndex,
+  ) => {
+    const claimant = env.claimants[claimantIndex];
+    const amount = env.entries[claimantIndex].amount;
+    return env.program.methods
+      .claim(
+        amount,
+        env.tree.getProof(proofIndex).map((node) => [...node]),
+      )
+      .accountsPartial({
+        claim: claimPda(claimant.publicKey),
+        claimantAta: claimantAta(claimant.publicKey),
+        claimant: claimant.publicKey,
+        mint: env.mint,
+        vault: env.vault,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .instruction();
+  };
+
+  const signatureClaimIx = async (
+    claimantIndex: number,
+    signedForIndex = claimantIndex,
+    programId = env.program.programId,
+    signer = env.signer,
+  ) => {
+    const claimant = env.claimants[claimantIndex];
+    const amount = env.entries[claimantIndex].amount;
+    const ed25519Ix = buildClaimSignatureIx(
+      signer,
+      env.claimants[signedForIndex].publicKey,
+      amount,
+      programId,
+    );
+    const claimIx = await env.program.methods
+      .claimWithSignature(amount)
+      .accountsPartial({
+        claim: claimPda(claimant.publicKey),
+        claimantAta: claimantAta(claimant.publicKey),
+        claimant: claimant.publicKey,
+        mint: env.mint,
+        vault: env.vault,
+        instructions: SYSVAR_INSTRUCTIONS_PUBKEY,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .instruction();
+    return [ed25519Ix, claimIx] as const;
   };
 
   before(async () => {
@@ -22,28 +79,91 @@ describe("04-merkle-airdrop", () => {
   });
 
   it("claims an allocation with a valid Merkle proof", async () => {
-    const { context, program, mint, vault, entries, tree, claimants } = env;
+    const claimant = env.claimants[0];
+    await sendIxs(env.context, [claimant], await merkleClaimIx(0));
 
-    const claimant = claimants[0];
-    const amount = entries[0].amount;
-    const proof = tree.getProof(0).map((node) => [...node]);
-    const claimantAta = getAssociatedTokenAddressSync(mint, claimant.publicKey);
+    const account = await env.context.banksClient.getAccount(
+      claimantAta(claimant.publicKey),
+    );
+    assert.equal(
+      AccountLayout.decode(account!.data).amount.toString(),
+      env.entries[0].amount.toString(),
+    );
+  });
 
-    const ix = await program.methods
-      .claim(amount, proof)
-      .accountsPartial({
-        claim: claimPda(claimant.publicKey),
-        claimant: claimant.publicKey,
-        claimantAta,
-        mint,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .instruction();
-    await sendIxs(context, [claimant], ix);
+  it("rejects an invalid Merkle proof without consuming the claim marker", async () => {
+    const claimant = env.claimants[1];
+    await expectReverted(
+      { revertedWith: { message: numToHex(6000) } },
+      sendIxs(env.context, [claimant], await merkleClaimIx(1, 2)),
+    );
 
-    const acc = await context.banksClient.getAccount(claimantAta);
-    const balance = AccountLayout.decode(acc!.data).amount;
-    assert.equal(balance.toString(), amount.toString());
+    await sendIxs(env.context, [claimant], await merkleClaimIx(1));
+    const account = await env.context.banksClient.getAccount(
+      claimantAta(claimant.publicKey),
+    );
+    assert.equal(
+      AccountLayout.decode(account!.data).amount.toString(),
+      env.entries[1].amount.toString(),
+    );
+  });
+
+  it("claims with the trusted signer's signature", async () => {
+    const claimant = env.claimants[2];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(2);
+    await sendIxs(env.context, [claimant], ed25519Ix, claimIx);
+
+    const account = await env.context.banksClient.getAccount(
+      claimantAta(claimant.publicKey),
+    );
+    assert.equal(
+      AccountLayout.decode(account!.data).amount.toString(),
+      env.entries[2].amount.toString(),
+    );
+  });
+
+  it("rejects a signature authorizing a different claimant", async () => {
+    const claimant = env.claimants[3];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 0);
+    await expectReverted(
+      { revertedWith: { message: numToHex(6002) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
+  });
+
+  it("rejects signatures from an untrusted signer", async () => {
+    const claimant = env.claimants[3];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(
+      3,
+      3,
+      env.program.programId,
+      Keypair.generate(),
+    );
+    await expectReverted(
+      { revertedWith: { message: numToHex(6002) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
+  });
+
+  it("rejects signatures created for another program deployment", async () => {
+    const claimant = env.claimants[3];
+    const otherProgramId = PublicKey.findProgramAddressSync(
+      [Buffer.from("other")],
+      env.program.programId,
+    )[0];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(3, 3, otherProgramId);
+    await expectReverted(
+      { revertedWith: { message: numToHex(6002) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
+  });
+
+  it("prevents a second claim through the other path", async () => {
+    const claimant = env.claimants[0];
+    const [ed25519Ix, claimIx] = await signatureClaimIx(0);
+    await expectReverted(
+      { revertedWith: { message: numToHex(6001) } },
+      sendIxs(env.context, [claimant], ed25519Ix, claimIx),
+    );
   });
 });

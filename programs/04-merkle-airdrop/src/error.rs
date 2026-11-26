@@ -2,5 +2,12 @@ use anchor_lang::prelude::*;
 
 #[error_code]
 pub enum MerkleAirdropError {
-    // TODO: add the errors this program needs.
+    #[msg("Merkle proof is invalid")]
+    InvalidProof,
+    #[msg("This claimant has already claimed")]
+    AlreadyClaimed,
+    #[msg("The trusted signer did not authorize this claim")]
+    InvalidSignature,
+    #[msg("Claim amount must be greater than zero")]
+    InvalidAmount,
 }
